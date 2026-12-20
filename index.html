@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Coffee Cooling Predictor</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 720px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      color: #111;
+      background: #fff;
+      line-height: 1.5;
+    }
+    h1 { font-size: 1.25rem; margin: 0 0 1rem; }
+    .row { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: 1rem; }
+    label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.9rem; flex: 1 1 140px; }
+    input, select { padding: 0.4rem 0.5rem; font: inherit; border: 1px solid #999; border-radius: 2px; }
+    input.invalid { border-color: #111; border-width: 2px; }
+    .msg { font-size: 0.85rem; color: #333; min-height: 1.25rem; margin: 0 0 0.75rem; }
+    .out { border-top: 1px solid #ccc; border-bottom: 1px solid #ccc; padding: 0.9rem 0; margin: 1rem 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.75rem; }
+    .val { font-size: 1.2rem; font-weight: 600; }
+    .cap { font-size: 0.8rem; color: #555; }
+  </style>
+</head>
+<body>
+  <h1>Coffee Cooling Predictor</h1>
+
+  <div class="row">
+    <label>
+      Container model
+      <select id="model">
+        <option value="sini" selected>sini</option>
+        <option value="tea_cup">tea cup</option>
+      </select>
+    </label>
+    <label>
+      Time (minutes)
+      <input id="t" type="number" step="0.5" min="0" value="5" />
+    </label>
+    <label>
+      Target temperature (°C)
+      <input id="target" type="number" step="0.5" value="55" />
+    </label>
+  </div>
+
+  <div class="row">
+    <label>Ambient temperature (°C) <input id="tamb" type="number" step="0.01" /></label>
+    <label>Initial excess temperature (°C) <input id="a" type="number" step="0.01" min="0.01" /></label>
+    <label>Cooling constant (per minute) <input id="k" type="number" step="0.00001" min="0.00001" /></label>
+  </div>
+
+  <div class="msg" id="error" role="alert" aria-live="polite"></div>
+
+  <div class="out">
+    <div><div class="cap">Predicted temperature</div><div class="val" id="predT">—</div></div>
+    <div><div class="cap">Cooling rate</div><div class="val" id="rate">—</div></div>
+    <div><div class="cap">Time to target temperature</div><div class="val" id="timeToTarget">—</div></div>
+  </div>
+
+  <script>
+    const MODELS = {
+      sini:    { tamb: 21.63, a: 41.92, k: 0.03705 },
+      tea_cup: { tamb: 21.05, a: 41.96, k: 0.02763 },
+    };
+
+    const el = (id) => document.getElementById(id);
+
+    function applyPreset() {
+      const m = MODELS[el("model").value];
+      el("tamb").value = m.tamb;
+      el("a").value = m.a;
+      el("k").value = m.k;
+      update();
+    }
+
+    function clearOutputs() {
+      el("predT").textContent = "—";
+      el("rate").textContent = "—";
+      el("timeToTarget").textContent = "—";
+    }
+
+    function markInvalid(id, isBad) {
+      el(id).classList.toggle("invalid", isBad);
+    }
+
+    function update() {
+      const ambient = parseFloat(el("tamb").value);
+      const excess = parseFloat(el("a").value);
+      const rateConstant = parseFloat(el("k").value);
+      const timeMinutes = parseFloat(el("t").value);
+      const targetTemp = parseFloat(el("target").value);
+
+      const errors = [];
+
+      const badAmbient = !Number.isFinite(ambient) || ambient < -20 || ambient > 60;
+      const badExcess = !Number.isFinite(excess) || excess <= 0;
+      const badRate = !Number.isFinite(rateConstant) || rateConstant <= 0;
+      const badTime = !Number.isFinite(timeMinutes) || timeMinutes < 0;
+      const badTarget = !Number.isFinite(targetTemp);
+
+      markInvalid("tamb", badAmbient);
+      markInvalid("a", badExcess);
+      markInvalid("k", badRate);
+      markInvalid("t", badTime);
+      markInvalid("target", badTarget);
+
+      if (badAmbient) errors.push("Ambient temperature must be between -20 °C and 60 °C.");
+      if (badExcess) errors.push("Initial excess temperature must be greater than 0 °C.");
+      if (badRate) errors.push("Cooling constant must be greater than 0.");
+      if (badTime) errors.push("Time must be 0 minutes or greater.");
+      if (badTarget) errors.push("Target temperature must be a valid number.");
+
+      if (errors.length > 0) {
+        el("error").textContent = errors[0];
+        clearOutputs();
+        return;
+      }
+
+      const initialTemp = ambient + excess;
+      let targetNote = "";
+      let timeToTarget = null;
+
+      if (targetTemp <= ambient) {
+        targetNote = "Target temperature must be above ambient temperature to solve for time.";
+      } else if (targetTemp > initialTemp) {
+        targetNote = `Target temperature exceeds initial temperature (${initialTemp.toFixed(2)} °C).`;
+      } else {
+        const ratio = (targetTemp - ambient) / excess;
+        timeToTarget = -Math.log(ratio) / rateConstant;
+      }
+
+      const predictedTemp = ambient + excess * Math.exp(-rateConstant * timeMinutes);
+      const coolingRate = -rateConstant * excess * Math.exp(-rateConstant * timeMinutes);
+
+      el("error").textContent = targetNote;
+      el("predT").textContent = `${predictedTemp.toFixed(2)} °C`;
+      el("rate").textContent = `${coolingRate.toFixed(2)} °C/min`;
+      el("timeToTarget").textContent = timeToTarget !== null ? `${timeToTarget.toFixed(2)} min` : "—";
+    }
+
+    el("model").addEventListener("change", applyPreset);
+    ["t", "target", "tamb", "a", "k"].forEach((id) => el(id).addEventListener("input", update));
+    applyPreset();
+  </script>
+</body>
+</html>
